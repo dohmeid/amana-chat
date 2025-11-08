@@ -1,0 +1,668 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+.gitignore
+app/api/createToken/route.js
+app/favicon.ico
+app/globals.css
+app/layout.jsx
+app/page.jsx
+eslint.config.mjs
+next.config.mjs
+package.json
+postcss.config.mjs
+public/file.svg
+public/globe.svg
+public/next.svg
+public/vercel.svg
+public/window.svg
+README.md
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="app/api/createToken/route.js">
+import Ably from "ably";
+import { NextResponse } from "next/server";
+
+export async function GET(request) {
+  // Get the client's requested ID from the search parameters
+  const clientId = request.nextUrl.searchParams.get("clientId");
+
+  if (!clientId) {
+    return NextResponse.json(
+      { error: "Missing clientId query parameter" },
+      { status: 400 }
+    );
+  }
+
+  // Get the secret API key from the server's environment variables
+  const key = process.env.ABLY_API_KEY;
+  if (!key) {
+    return NextResponse.json(
+      { error: "Missing ABLY_API_KEY environment variable" },
+      { status: 500, statusText: "Internal Server Error" }
+    );
+  }
+
+  const rest = new Ably.Rest({ key });
+
+  try {
+    // Create a token request for the specific clientId
+    // This token is what we'll send back to the client
+    const tokenRequest = await rest.auth.createTokenRequest({
+      clientId: clientId,
+    });
+
+    return NextResponse.json(tokenRequest);
+  } catch (err) {
+    console.error("Ably token request error:", err);
+    return NextResponse.json(
+      { error: `Token creation failed: ${err.message}` },
+      { status: 500, statusText: "Internal Server Error" }
+    );
+  }
+}
+</file>
+
+<file path="app/layout.jsx">
+import "./globals.css";
+import { Inter } from "next/font/google";
+
+// Setup the Inter font
+const inter = Inter({ subsets: ["latin"] });
+
+export const metadata = {
+  title: "Ably Next.js Chat",
+  description: "Realtime chat app built with Next.js and Ably",
+};
+
+export default function RootLayout({ children }) {
+  return (
+    <html lang="en" className="dark"> {/* You can set 'dark' by default or manage it with a theme-switcher */}
+      <body className={`${inter.className} min-h-screen bg-gray-100 dark:bg-gray-950 text-gray-900 dark:text-gray-100`}>
+        <header className="p-4 bg-white dark:bg-gray-900 text-center shadow-md border-b border-gray-200 dark:border-gray-800">
+          <h1 className="text-2xl font-semibold text-blue-600 dark:text-blue-400">
+            💬 Ably Realtime Chat
+          </h1>
+        </header>
+
+        <main className="flex justify-center p-4 md:p-8">
+          {children}
+        </main>
+      </body>
+    </html>
+  );
+}
+</file>
+
+<file path="app/page.jsx">
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Ably from "ably";
+
+// Generate a unique, random client ID once per component mount
+const getClientId = () => "user-" + Math.random().toString(36).substring(2, 9);
+
+export default function ChatPage() {
+  const [messages, setMessages] = useState([]);
+  const [presence, setPresence] = useState([]);
+  const [inputValue, setInputValue] = useState("");
+  const [clientId] = useState(getClientId());
+  const [connected, setConnected] = useState(false);
+  const [typingUsers, setTypingUsers] = useState([]);
+
+  // Refs
+  const ablyRef = useRef(null);
+  const channelRef = useRef(null);
+  const messageEndRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+
+  useEffect(() => {
+    // Scroll to the bottom whenever messages change
+    messageEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  useEffect(() => {
+    // Initialize Ably
+    const ably = new Ably.Realtime({
+      authUrl: `/api/createToken?clientId=${clientId}`,
+    });
+    
+    ablyRef.current = ably;
+
+    // --- Connection Listeners ---
+    ably.connection.on("connected", () => setConnected(true));
+    ably.connection.on("disconnected", () => setConnected(false));
+    ably.connection.on("failed", (err) => console.error("Ably connection failed:", err));
+
+    // --- Channel & History ---
+    const channelName = process.env.NEXT_PUBLIC_CHANNEL_NAME || "chat:default";
+    const channel = ably.channels.get(channelName);
+    channelRef.current = channel;
+
+    // Load history
+    channel.history({ limit: 50 }, (err, result) => {
+      if (err) {
+        console.error("History error:", err);
+        return;
+      }
+      const historyMessages = result.items.map((m) => ({
+        clientId: m.clientId || "unknown",
+        text: m.data,
+        id: m.id,
+        timestamp: m.timestamp,
+      }));
+      setMessages(historyMessages.reverse());
+    });
+
+    // --- Subscribe to new messages ---
+    channel.subscribe("message", (msg) => {
+      const newMessage = {
+        clientId: msg.clientId || "unknown",
+        text: msg.data,
+        id: msg.id,
+        timestamp: msg.timestamp,
+      };
+      setMessages((prev) => [...prev, newMessage]);
+    });
+
+    // --- Presence (Who is online + Typing) ---
+
+    // Get initial presence list
+    channel.presence.get((err, members) => {
+      if (!err && members) {
+        setPresence(members);
+        // Also set initial typing users
+        setTypingUsers(members.filter(m => m.data?.isTyping).map(m => m.clientId));
+      }
+    });
+
+    // Handle presence updates (for typing indicator)
+    channel.presence.subscribe('update', (member) => {
+      setTypingUsers((prev) => {
+        if (member.data?.isTyping) {
+          return [...prev, member.clientId].filter((val, i, self) => self.indexOf(val) === i); // Add (unique)
+        } else {
+          return prev.filter((id) => id !== member.clientId); // Remove
+        }
+      });
+    });
+
+    // Subscribe to new users entering
+    channel.presence.subscribe("enter", (member) => {
+      setPresence((prev) => [...prev, member].filter((val, i, self) => self.findIndex(m => m.clientId === val.clientId) === i));
+      if (member.data?.isTyping) {
+        setTypingUsers((prev) => [...prev, member.clientId].filter((val, i, self) => self.indexOf(val) === i));
+      }
+    });
+
+    // Subscribe to users leaving
+    channel.presence.subscribe("leave", (member) => {
+      setPresence((prev) => prev.filter((m) => m.clientId !== member.clientId));
+      setTypingUsers((prev) => prev.filter((id) => id !== member.clientId)); // Also remove from typing
+    });
+
+    // Enter this client into the presence set
+    channel.presence.enter({ isTyping: false }); // Initial state: not typing
+
+    // --- Cleanup ---
+    return () => {
+      if (channelRef.current) {
+        channelRef.current.unsubscribe();
+        channelRef.current.presence.leave();
+      }
+      if (ablyRef.current) {
+        ablyRef.current.close();
+      }
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+      }
+    };
+  }, [clientId]);
+
+  // --- Typing Indicator Logic ---
+  const handleInputChange = (e) => {
+    setInputValue(e.target.value);
+
+    // If not already typing, send a "typing: true" update
+    if (typingTimeoutRef.current === null) {
+      channelRef.current?.presence.update({ isTyping: true });
+    } else {
+      // Clear existing timeout
+      clearTimeout(typingTimeoutRef.current);
+    }
+
+    // Set a new timeout to send "typing: false" after 2 seconds
+    typingTimeoutRef.current = setTimeout(() => {
+      channelRef.current?.presence.update({ isTyping: false });
+      typingTimeoutRef.current = null;
+    }, 2000);
+  };
+
+  const sendMessage = (e) => {
+    e.preventDefault();
+    const text = inputValue.trim();
+    if (!text || !channelRef.current) return;
+
+    // Publish the message
+    channelRef.current.publish("message", text);
+    
+    // Clear input
+    setInputValue("");
+    
+    // Stop typing indicator
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    channelRef.current?.presence.update({ isTyping: false });
+  };
+
+  // Helper to format timestamp
+  const formatTime = (timestamp) => {
+    return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  
+  // Format the "is typing" message
+  const getTypingMessage = () => {
+    const users = typingUsers.filter(id => id !== clientId); // Don't show "You are typing"
+    if (users.length === 0) return null;
+    if (users.length === 1) return `${users[0]} is typing...`;
+    if (users.length === 2) return `${users[0]} and ${users[1]} are typing...`;
+    return "Several people are typing...";
+  };
+
+  const typingMessage = getTypingMessage();
+
+  return (
+    <div className="flex flex-col md:flex-row w-full max-w-6xl h-[85vh] bg-white dark:bg-zinc-900 shadow-2xl rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-700">
+      
+      {/* Sidebar - Online Users */}
+      <div className="w-full md:w-1/4 bg-zinc-50 dark:bg-zinc-800 p-4 border-b md:border-r border-zinc-200 dark:border-zinc-700 overflow-y-auto">
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="text-xl font-semibold text-zinc-800 dark:text-white">Online Users</h2>
+          <span className={`w-3 h-3 rounded-full ${connected ? 'bg-green-500' : 'bg-red-500'}`}
+                title={connected ? 'Connected' : 'Disconnected'}>
+          </span>
+        </div>
+        <ul className="space-y-3">
+          {presence.map((p) => (
+            <li key={p.clientId} className="flex items-center space-x-3">
+              <span className={`w-2.5 h-2.5 bg-green-400 rounded-full ${connected ? 'animate-pulse' : ''}`}></span>
+              <span className="text-zinc-700 dark:text-zinc-300 truncate" title={p.clientId}>
+                {p.clientId === clientId ? `${p.clientId} (You)` : p.clientId}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-6 pt-6 border-t border-zinc-300 dark:border-zinc-700">
+          <p className="text-sm font-medium text-zinc-600 dark:text-zinc-400">Your Connection ID:</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-500 break-all mt-1">{clientId}</p>
+        </div>
+      </div>
+
+      {/* Main Chat Area */}
+      <div className="flex-1 flex flex-col h-full">
+        {/* Message List */}
+        <div className="flex-1 p-4 space-y-4 overflow-y-auto">
+          {messages.map((m) => {
+            const isMe = m.clientId === clientId;
+            return (
+              <div
+                key={m.id}
+                className={`flex ${isMe ? "justify-end" : "justify-start"}`}
+              >
+                <div
+                  className={`max-w-xs md:max-w-md p-3 rounded-lg shadow-md ${
+                    isMe
+                      ? "bg-blue-600 text-white rounded-br-none"
+                      : "bg-zinc-200 dark:bg-zinc-700 text-zinc-900 dark:text-white rounded-bl-none"
+                  }`}
+                >
+                  <p className="text-xs font-semibold opacity-80 mb-1">
+                    {isMe ? "You" : m.clientId}
+                  </p>
+                  <p className="text-sm">{m.text}</p>
+                  <p className="text-xs text-right opacity-70 mt-1">
+                    {formatTime(m.timestamp)}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+          {/* Empty div to act as a scroll target */}
+          <div ref={messageEndRef} />
+        </div>
+
+        {/* Typing Indicator */}
+        <div className="h-6 px-4 pb-2">
+          {typingMessage && (
+            <span className="text-sm text-zinc-500 dark:text-zinc-400 italic">
+              {typingMessage}
+            </span>
+          )}
+        </div>
+
+        {/* Message Input Form */}
+        <form onSubmit={sendMessage} className="p-4 bg-zinc-100 dark:bg-zinc-800 border-t border-zinc-200 dark:border-zinc-700 flex items-center space-x-3">
+          <input
+            type="text"
+            value={inputValue}
+            onChange={handleInputChange}
+            placeholder={connected ? "Type a message..." : "Connecting..."}
+            className="flex-1 border rounded-full py-2 px-4 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-zinc-700 dark:text-white dark:border-zinc-600"
+            disabled={!connected}
+          />
+          <button
+            type="submit"
+            className="bg-blue-600 text-white rounded-full p-2 w-10 h-10 flex items-center justify-center hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={!connected || inputValue.trim().length === 0}
+          >
+            {/* Send Icon SVG */}
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.875L5.999 12zm0 0h7.5" />
+            </svg>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+</file>
+
+<file path="next.config.mjs">
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+};
+
+export default nextConfig;
+</file>
+
+<file path=".gitignore">
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+</file>
+
+<file path="app/globals.css">
+@import "tailwindcss";
+
+/* Add some base styles for dark mode and layout */
+@layer base {
+  body {
+    @apply antialiased;
+  }
+}
+</file>
+
+<file path="eslint.config.mjs">
+import { defineConfig, globalIgnores } from "eslint/config";
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTs from "eslint-config-next/typescript";
+
+const eslintConfig = defineConfig([
+  ...nextVitals,
+  ...nextTs,
+  // Override default ignores of eslint-config-next.
+  globalIgnores([
+    // Default ignores of eslint-config-next:
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+  ]),
+]);
+
+export default eslintConfig;
+</file>
+
+<file path="package.json">
+{
+  "name": "next-ably-chat",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "ably": "^2.14.0",
+    "next": "^16.0.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.17"
+  }
+}
+</file>
+
+<file path="postcss.config.mjs">
+const config = {
+  plugins: ["@tailwindcss/postcss"],
+};
+
+export default config;
+</file>
+
+<file path="public/file.svg">
+<svg fill="none" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 13.5V5.41a1 1 0 0 0-.3-.7L9.8.29A1 1 0 0 0 9.08 0H1.5v13.5A2.5 2.5 0 0 0 4 16h8a2.5 2.5 0 0 0 2.5-2.5m-1.5 0v-7H8v-5H3v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1M9.5 5V2.12L12.38 5zM5.13 5h-.62v1.25h2.12V5zm-.62 3h7.12v1.25H4.5zm.62 3h-.62v1.25h7.12V11z" clip-rule="evenodd" fill="#666" fill-rule="evenodd"/></svg>
+</file>
+
+<file path="public/globe.svg">
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g clip-path="url(#a)"><path fill-rule="evenodd" clip-rule="evenodd" d="M10.27 14.1a6.5 6.5 0 0 0 3.67-3.45q-1.24.21-2.7.34-.31 1.83-.97 3.1M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16m.48-1.52a7 7 0 0 1-.96 0H7.5a4 4 0 0 1-.84-1.32q-.38-.89-.63-2.08a40 40 0 0 0 3.92 0q-.25 1.2-.63 2.08a4 4 0 0 1-.84 1.31zm2.94-4.76q1.66-.15 2.95-.43a7 7 0 0 0 0-2.58q-1.3-.27-2.95-.43a18 18 0 0 1 0 3.44m-1.27-3.54a17 17 0 0 1 0 3.64 39 39 0 0 1-4.3 0 17 17 0 0 1 0-3.64 39 39 0 0 1 4.3 0m1.1-1.17q1.45.13 2.69.34a6.5 6.5 0 0 0-3.67-3.44q.65 1.26.98 3.1M8.48 1.5l.01.02q.41.37.84 1.31.38.89.63 2.08a40 40 0 0 0-3.92 0q.25-1.2.63-2.08a4 4 0 0 1 .85-1.32 7 7 0 0 1 .96 0m-2.75.4a6.5 6.5 0 0 0-3.67 3.44 29 29 0 0 1 2.7-.34q.31-1.83.97-3.1M4.58 6.28q-1.66.16-2.95.43a7 7 0 0 0 0 2.58q1.3.27 2.95.43a18 18 0 0 1 0-3.44m.17 4.71q-1.45-.12-2.69-.34a6.5 6.5 0 0 0 3.67 3.44q-.65-1.27-.98-3.1" fill="#666"/></g><defs><clipPath id="a"><path fill="#fff" d="M0 0h16v16H0z"/></clipPath></defs></svg>
+</file>
+
+<file path="public/next.svg">
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 394 80"><path fill="#000" d="M262 0h68.5v12.7h-27.2v66.6h-13.6V12.7H262V0ZM149 0v12.7H94v20.4h44.3v12.6H94v21h55v12.6H80.5V0h68.7zm34.3 0h-17.8l63.8 79.4h17.9l-32-39.7 32-39.6h-17.9l-23 28.6-23-28.6zm18.3 56.7-9-11-27.1 33.7h17.8l18.3-22.7z"/><path fill="#000" d="M81 79.3 17 0H0v79.3h13.6V17l50.2 62.3H81Zm252.6-.4c-1 0-1.8-.4-2.5-1s-1.1-1.6-1.1-2.6.3-1.8 1-2.5 1.6-1 2.6-1 1.8.3 2.5 1a3.4 3.4 0 0 1 .6 4.3 3.7 3.7 0 0 1-3 1.8zm23.2-33.5h6v23.3c0 2.1-.4 4-1.3 5.5a9.1 9.1 0 0 1-3.8 3.5c-1.6.8-3.5 1.3-5.7 1.3-2 0-3.7-.4-5.3-1s-2.8-1.8-3.7-3.2c-.9-1.3-1.4-3-1.4-5h6c.1.8.3 1.6.7 2.2s1 1.2 1.6 1.5c.7.4 1.5.5 2.4.5 1 0 1.8-.2 2.4-.6a4 4 0 0 0 1.6-1.8c.3-.8.5-1.8.5-3V45.5zm30.9 9.1a4.4 4.4 0 0 0-2-3.3 7.5 7.5 0 0 0-4.3-1.1c-1.3 0-2.4.2-3.3.5-.9.4-1.6 1-2 1.6a3.5 3.5 0 0 0-.3 4c.3.5.7.9 1.3 1.2l1.8 1 2 .5 3.2.8c1.3.3 2.5.7 3.7 1.2a13 13 0 0 1 3.2 1.8 8.1 8.1 0 0 1 3 6.5c0 2-.5 3.7-1.5 5.1a10 10 0 0 1-4.4 3.5c-1.8.8-4.1 1.2-6.8 1.2-2.6 0-4.9-.4-6.8-1.2-2-.8-3.4-2-4.5-3.5a10 10 0 0 1-1.7-5.6h6a5 5 0 0 0 3.5 4.6c1 .4 2.2.6 3.4.6 1.3 0 2.5-.2 3.5-.6 1-.4 1.8-1 2.4-1.7a4 4 0 0 0 .8-2.4c0-.9-.2-1.6-.7-2.2a11 11 0 0 0-2.1-1.4l-3.2-1-3.8-1c-2.8-.7-5-1.7-6.6-3.2a7.2 7.2 0 0 1-2.4-5.7 8 8 0 0 1 1.7-5 10 10 0 0 1 4.3-3.5c2-.8 4-1.2 6.4-1.2 2.3 0 4.4.4 6.2 1.2 1.8.8 3.2 2 4.3 3.4 1 1.4 1.5 3 1.5 5h-5.8z"/></svg>
+</file>
+
+<file path="public/vercel.svg">
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1155 1000"><path d="m577.3 0 577.4 1000H0z" fill="#fff"/></svg>
+</file>
+
+<file path="public/window.svg">
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill-rule="evenodd" clip-rule="evenodd" d="M1.5 2.5h13v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM0 1h16v11.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 0 12.5zm3.75 4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5M7 4.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0m1.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5" fill="#666"/></svg>
+</file>
+
+<file path="README.md">
+Next.js & Ably Realtime Chat App
+
+This is a simple, modern, and real-time chat application built using Next.js 14 (App Router) and the Ably platform.
+
+It features a clean, responsive UI, an online presence list, message history, and a real-time typing indicator.
+
+Features
+
+Real-time Messaging: Instantly send and receive messages in a public chat room.
+
+Message History: Automatically loads the last 50 messages when you join.
+
+Online Presence: See a list of all users currently connected to the chat room.
+
+Typing Indicator: See who is currently typing a message.
+
+Secure Token Authentication: Uses a Next.js API route as a "gatekeeper" to securely vend temporary Ably tokens to clients.
+
+Modern UI: Built with Tailwind CSS, featuring light/dark mode and a responsive design.
+
+Tech Stack
+
+Next.js 14 (App Router): For the frontend and serverless API route.
+
+React (Client Components): For the chat interface and state management.
+
+Ably: For real-time messaging, presence, and message history.
+
+Tailwind CSS: For styling the user interface.
+
+How It Works
+
+The application is split into two main parts:
+
+Frontend (app/page.jsx): A React client component that handles the chat UI. It connects to Ably using a token it fetches from our own backend. It subscribes to message and presence events to create the real-time experience.
+
+Backend (app/api/createToken/route.js): A Next.js API route that runs on the server. This route holds the secret Ably API Key. It is responsible for generating and signing temporary (and more limited) tokens for clients to use. This is the standard, secure way to authenticate clients without exposing your secret API key.
+
+🚀 Getting Started
+
+Follow these instructions to get the project running on your local machine.
+
+1. Prerequisites
+
+Node.js (v18 or later)
+
+An Ably Account (a free account is all you need)
+
+2. Installation
+
+Clone the repository (or download the files):
+
+git clone [https://github.com/your-username/your-repo-name.git](https://github.com/your-username/your-repo-name.git)
+cd your-repo-name
+
+
+Install dependencies:
+
+npm install
+
+
+3. Ably Setup (Most Important Step!)
+
+Log in to your Ably Dashboard.
+
+Click "Create New App" (or select an existing one).
+
+Go to the "API Keys" tab.
+
+Copy your secret API Key. It will look something like APP_ID.KEY_ID:KEY_SECRET.
+
+4. Set Environment Variables
+
+You must create a .env.local file in the root of your project to store your API key.
+
+Create a new file in the project root named .env.local:
+
+touch .env.local
+
+
+Add your Ably API key and a channel name to this file:
+
+# .env.local
+
+# This is your SECRET key. It is only used by the server.
+ABLY_API_KEY=YOUR_API_KEY_GOES_HERE
+
+# This is a PUBLIC value, used by the client.
+# You can name this anything you want.
+NEXT_PUBLIC_CHANNEL_NAME=ably-chat-room
+
+
+(Replace YOUR_API_KEY_GOES_HERE with the key you copied from your Ably dashboard.)
+
+5. Run the Development Server
+
+You must restart your server after creating the .env.local file.
+
+npm run dev
+
+
+Open http://localhost:3000 in your browser. Open it in two (or more) separate tabs or browser windows to simulate multiple users and see the chat and presence features in action!
+
+Deployment
+
+The easiest way to deploy this app is on Vercel.
+
+When you deploy, you will need to set the same environment variables in your Vercel project settings:
+
+ABLY_API_KEY: Set this to your secret Ably API key.
+
+NEXT_PUBLIC_CHANNEL_NAME: Set this to your public channel name (e.g., ably-chat-room).
+</file>
+
+</files>
