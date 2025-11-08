@@ -136,4 +136,7 @@ Vercel will automatically build and deploy your app.
 This project is licensed under the **MIT License** — feel free to use and modify it as you like.
 
 
+<div align="center">
+  
 **Made with ❤️ using Next.js, Ably, and Tailwind CSS.**
+</div>
