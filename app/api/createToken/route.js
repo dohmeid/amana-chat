@@ -22,10 +22,8 @@ export async function GET(request) {
   }
 
   const rest = new Ably.Rest({ key });
-
   try {
-    // Create a token request for the specific clientId
-    // This token is what we'll send back to the client
+    // Create a token request for the specific clientId (to send back to the client)
     const tokenRequest = await rest.auth.createTokenRequest({
       clientId: clientId,
     });
